@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Retro Space Menu (Canvas)</title>
+
+  <style>
+    :root{
+      --ui-green: rgb(95,180,70);
+      --ui-green-dim: rgba(95,180,70,.72);
+    }
+
+    html,body{height:100%;margin:0;background:#000;overflow:hidden;}
+    body{cursor:none;}
+
+    @font-face{
+      font-family: "PixelUI";
+      src: url("./pixel.ttf") format("truetype");
+      font-display: swap;
+    }
+
+    .stage{position:relative;height:100%;background:#000;}
+    canvas#c{
+      position:absolute; inset:0;
+      width:100%; height:100%;
+      image-rendering: pixelated;
+    }
+
+    .crt::before{
+      content:"";
+      position:absolute; inset:0;
+      pointer-events:none;
+      background: radial-gradient(circle at 50% 45%,
+        rgba(0,0,0,0) 45%,
+        rgba(0,0,0,.35) 72%,
+        rgba(0,0,0,.85) 100%
+      );
+      opacity:.95;
+    }
+    .crt::after{
+      content:"";
+      position:absolute; inset:0;
+      pointer-events:none;
+      background:
+        repeating-linear-gradient(
+          to bottom,
+          rgba(255,255,255,0.05) 0px,
+          rgba(255,255,255,0.00) 2px,
+          rgba(0,0,0,0.14) 3px
+        );
+      mix-blend-mode: overlay;
+      opacity:.40;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="stage crt">
+    <canvas id="c"></canvas>
+
+    <audio id="hoverSfx" src="hover.wav" preload="auto"></audio>
+    <audio id="clickSfx" src="click.wav" preload="auto"></audio>
+  </div>
+
+  <script>
+    const clamp = (v,min,max)=>Math.max(min,Math.min(max,v));
+    const lerp  = (a,b,t)=>a+(b-a)*t;
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    let DPR = 1;
+    let internalScale = 1;
+
+    function resize(){
+      DPR = Math.max(1, Math.min(1.4, window.devicePixelRatio || 1));
+      internalScale = 0.92;
+
+      const w = Math.floor(innerWidth * DPR * internalScale);
+      const h = Math.floor(innerHeight * DPR * internalScale);
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.width = innerWidth + "px";
+      canvas.style.height = innerHeight + "px";
+
+      ctx.setTransform((w/innerWidth),0,0,(h/innerHeight),0,0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function loadImage(src){
+      return new Promise((resolve,reject)=>{
+        const img = new Image();
+        img.onload = ()=>resolve(img);
+        img.onerror = reject;
+        img.src = src;
+      });
+    }
+
+    const ASSETS = {
+      planet: "planet.png",
+      satellite: "satellite.png",
+    };
+    let planetImg=null, satImg=null;
+
+    (async ()=>{
+      try{ planetImg = await loadImage(ASSETS.planet); }catch(e){}
+      try{ satImg = await loadImage(ASSETS.satellite); }catch(e){}
+    })();
+
+    const stars = [];
+    function seedStars(n=260){
+      stars.length = 0;
+      for(let i=0;i<n;i++){
+        stars.push({
+          x: Math.random()*innerWidth,
+          y: Math.random()*innerHeight,
+          z: Math.random(),
+          r: 0.4 + Math.random()*1.2,
+          tw: Math.random()*Math.PI*2
+        });
+      }
+    }
+    seedStars();
+    window.addEventListener("resize", seedStars);
+
+    const items = [
+      { id:"infra",    label:"Clanker my Infra",   x:0.36, y:0.14, action:()=>console.log("infra")    },
+      { id:"billing",  label:"Billing",           x:0.12, y:0.33, action:()=>console.log("billing")  },
+      { id:"stables",  label:"Clanker stables",    x:0.78, y:0.14, action:()=>console.log("stables")  },
+      { id:"aws",      label:"Go back to AWS",     x:0.76, y:0.58, action:()=>console.log("aws")      },
+      { id:"settings", label:"Settings",           x:0.06, y:0.84, action:()=>console.log("settings") },
+      { id:"hotevals", label:"Hot Evals",          x:0.06, y:0.89, action:()=>console.log("hotevals") },
+    ];
+
+    let hoveredId = null;
+
+    function uiFontPx(){
+      return clamp(Math.floor(innerWidth * 0.026), 18, 34);
+    }
+
+    const mouse = { x: innerWidth*0.5, y: innerHeight*0.5, down:false };
+    const cursor = { x: mouse.x, y: mouse.y };
+
+    window.addEventListener("mousemove", (e)=>{
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+    });
+    window.addEventListener("mousedown", ()=>{ mouse.down=true; });
+    window.addEventListener("mouseup",   ()=>{ mouse.down=false; });
+
+    const hoverSfx = document.getElementById("hoverSfx");
+    const clickSfx = document.getElementById("clickSfx");
+
+    function playSfx(el){
+      if(!el) return;
+      try{ el.currentTime = 0; el.play(); }catch(e){}
+    }
+
+    function drawBackground(t){
+      const w=innerWidth, h=innerHeight;
+
+      const bg = ctx.createRadialGradient(w*0.25, h*1.1, 10, w*0.4, h*0.5, Math.max(w,h));
+      bg.addColorStop(0, "#071626");
+      bg.addColorStop(0.55, "#020308");
+      bg.addColorStop(1, "#000000");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0,0,w,h);
+
+      for(const s of stars){
+        s.tw += 0.02;
+        const tw = 0.6 + Math.sin(s.tw)*0.4;
+        ctx.globalAlpha = 0.18 + s.z*0.55;
+        ctx.fillStyle = `rgba(255,255,255,${0.6*tw})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r*(0.6 + s.z), 0, Math.PI*2);
+        ctx.fill();
+
+        s.x -= 0.03 + s.z*0.08;
+        if(s.x < -10){ s.x = w+10; s.y = Math.random()*h; }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawPlanet(t){
+      const w=innerWidth, h=innerHeight;
+      if(planetImg){
+        const targetW = w*0.58;
+        const scale = targetW / planetImg.width;
+        const targetH = planetImg.height * scale;
+        ctx.drawImage(planetImg, -w*0.08, h - targetH*0.98, targetW, targetH);
+        return;
+      }
+      const cx=w*0.22, cy=h*1.05, R=Math.min(w,h)*0.50;
+      const g = ctx.createRadialGradient(cx - R*0.25, cy - R*0.35, R*0.10, cx, cy, R);
+      g.addColorStop(0, "#1d4d8a");
+      g.addColorStop(0.55, "#0b2b4d");
+      g.addColorStop(1, "#04111e");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
+    }
+
+    function drawSatellite(t){
+      const w=innerWidth, h=innerHeight;
+      if(satImg){
+        const swayX = Math.sin(t*0.0006)*10;
+        const swayY = Math.cos(t*0.0005)*6;
+        const targetW = w*0.55;
+        const scale = targetW / satImg.width;
+        const targetH = satImg.height * scale;
+        ctx.drawImage(satImg, w*0.08 + swayX, h*0.30 + swayY, targetW, targetH);
+        return;
+      }
+      const baseX=w*0.33, baseY=h*0.53;
+      const x=baseX+Math.sin(t*0.0006)*18, y=baseY+Math.cos(t*0.0005)*8;
+
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.rotate(-0.6);
+      ctx.fillStyle="rgba(210,210,210,.85)";
+      ctx.beginPath(); ctx.ellipse(0,0, 32, 16, 0, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle="rgba(220,220,220,.6)";
+      ctx.lineWidth=3;
+      ctx.beginPath(); ctx.moveTo(10,5); ctx.lineTo(88,36); ctx.stroke();
+      ctx.fillRect(86,30, 10,12);
+      ctx.restore();
+    }
+
+    function drawWireGlobe(t){
+      const w = innerWidth, h = innerHeight;
+      const cx = w*0.78, cy = h*0.26;
+      const R  = Math.min(w,h)*0.12;
+
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      const g = ctx.createRadialGradient(cx - R*0.25, cy - R*0.25, R*0.1, cx, cy, R);
+      g.addColorStop(0, "rgba(20,60,80,.9)");
+      g.addColorStop(1, "rgba(4,10,16,.95)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+
+      const rot = t*0.0007;
+
+      ctx.strokeStyle = "rgba(95,180,70,.75)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.stroke();
+
+      ctx.strokeStyle = "rgba(95,180,70,.62)";
+      ctx.lineWidth = 1;
+
+      for(let i=-4;i<=4;i++){
+        const lat = i/5;
+        const ry = R * Math.cos(lat*Math.PI/2);
+        const y  = cy + R*lat*0.82;
+        ctx.beginPath();
+        ctx.ellipse(cx, y, R, ry, 0, 0, Math.PI*2);
+        ctx.stroke();
+      }
+
+      for(let i=0;i<10;i++){
+        const a = (i/10)*Math.PI + rot;
+        const rx = Math.abs(Math.cos(a))*R;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, R, 0, 0, Math.PI*2);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = "rgba(95,180,70,.85)";
+      ctx.font = `${Math.max(10, Math.floor(innerWidth/120))}px monospace`;
+      const lines = ["SENSITIVE","PROCEDURE 7.4","TRANSMISSION","IN PROGRESS..."];
+      const x = cx + R*0.95, y = cy - R*0.55;
+      for(let i=0;i<lines.length;i++){
+        const flicker = ((t/1000 + i) % 1) < 0.08 ? 1 : 0;
+        ctx.globalAlpha = 0.55 + flicker*0.25;
+        ctx.fillText(lines[i], x, y + i*14);
+      }
+      ctx.restore();
+    }
+
+    function drawNoise(t){
+      const w=innerWidth,h=innerHeight;
+      ctx.globalAlpha = 0.05;
+      for(let i=0;i<140;i++){
+        const x=Math.random()*w, y=Math.random()*h;
+        ctx.fillStyle = (i%2===0) ? "rgba(255,255,255,.18)" : "rgba(0,0,0,.22)";
+        ctx.fillRect(x,y,1,1);
+      }
+      if(((t/1000)%1) < 0.07){
+        ctx.globalAlpha = 0.08;
+        ctx.fillStyle = "rgba(255,255,255,.25)";
+        ctx.fillRect(0, Math.random()*h, w, 1);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawMenu(){
+      const fontSize = uiFontPx();
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+
+      ctx.font = `${fontSize}px "PixelUI", "Press Start 2P", monospace`;
+
+      hoveredId = null;
+
+      for(const it of items){
+        const x = it.x * innerWidth;
+        const y = it.y * innerHeight;
+
+        const metrics = ctx.measureText(it.label);
+        const w = metrics.width;
+        const h = fontSize * 1.1;
+
+        const over =
+          mouse.x >= x && mouse.x <= x + w &&
+          mouse.y >= y && mouse.y <= y + h;
+
+        if(over) hoveredId = it.id;
+
+        const isHover = (it.id === hoveredId);
+
+        ctx.fillStyle = isHover ? "rgba(95,180,70,1)" : "rgba(95,180,70,.72)";
+
+        ctx.save();
+        if(isHover){
+          ctx.shadowColor = "rgba(95,180,70,.55)";
+          ctx.shadowBlur = 12;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+        } else {
+          ctx.shadowColor = "rgba(95,180,70,.18)";
+          ctx.shadowBlur = 6;
+        }
+
+        if(isHover){
+          ctx.globalAlpha = 1;
+        }
+
+        ctx.fillText(it.label, x, y);
+        ctx.restore();
+
+        it._rect = { x, y, w, h };
+      }
+
+      ctx.save();
+      ctx.font = `12px "PixelUI", monospace`;
+      ctx.fillStyle = "rgba(95,180,70,.75)";
+      ctx.shadowColor = "transparent";
+      ctx.fillText("v1.05", innerWidth - 52, innerHeight - 18);
+      ctx.restore();
+    }
+
+    let lastHover = null;
+
+    window.addEventListener("mousemove", ()=>{
+      if(hoveredId && hoveredId !== lastHover){
+        playSfx(hoverSfx);
+        lastHover = hoveredId;
+      }
+      if(!hoveredId) lastHover = null;
+    });
+
+    window.addEventListener("click", ()=>{
+      if(!hoveredId) return;
+      playSfx(clickSfx);
+      const it = items.find(x=>x.id===hoveredId);
+      if(it && it.action) it.action();
+    });
+
+    function drawCursor(){
+      const lag = 0.18;
+      cursor.x = lerp(cursor.x, mouse.x, lag);
+      cursor.y = lerp(cursor.y, mouse.y, lag);
+
+      ctx.save();
+      ctx.translate(cursor.x + 2, cursor.y - 2);
+      ctx.rotate(0.35);
+
+      ctx.fillStyle = "rgba(95,180,70,.95)";
+
+      if(hoveredId){
+        ctx.shadowColor = "rgba(95,180,70,.55)";
+        ctx.shadowBlur = 12;
+      } else {
+        ctx.shadowColor = "rgba(95,180,70,.25)";
+        ctx.shadowBlur = 8;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(0,0);
+      ctx.lineTo(10,18);
+      ctx.lineTo(-10,18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    (async ()=>{
+      try{
+        if(document.fonts && document.fonts.ready){
+          await document.fonts.ready;
+        }
+      }catch(e){}
+
+      function frame(t){
+        drawBackground(t);
+        drawPlanet(t);
+        drawSatellite(t);
+        drawWireGlobe(t);
+        drawMenu();
+        drawNoise(t);
+        drawCursor();
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
+
