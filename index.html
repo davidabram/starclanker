@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Retro Space Menu (Canvas)</title>
+  <title>Starclanker</title>
 
   <style>
     :root{
@@ -52,6 +52,25 @@
       mix-blend-mode: overlay;
       opacity:.40;
     }
+
+    #prodDownOverlay{
+      position:absolute;
+      inset:0;
+      display:none;
+      place-items:center;
+      pointer-events:none;
+      z-index:5;
+      background: rgba(0,0,0,0.62);
+      color: rgba(255,70,70,0.95);
+      text-shadow: 0 0 18px rgba(255,70,70,0.55);
+      font-family: "PixelUI", "Press Start 2P", monospace;
+      font-size: clamp(38px, 8vw, 110px);
+      letter-spacing: 0.06em;
+      text-align: center;
+    }
+    #prodDownOverlay.on{
+      display:grid;
+    }
   </style>
 </head>
 
@@ -59,8 +78,11 @@
   <div class="stage crt">
     <canvas id="c"></canvas>
 
+    <div id="prodDownOverlay" role="alert" aria-live="assertive">PRODUCTION DOWN</div>
+
     <audio id="hoverSfx" src="hover.wav" preload="auto"></audio>
     <audio id="clickSfx" src="click.wav" preload="auto"></audio>
+    <audio id="bgMusic" src="background.wav" preload="auto"></audio>
   </div>
 
   <script>
@@ -100,14 +122,32 @@
 
     const ASSETS = {
       planet: "planet.png",
+      planetDown: "planet-down.png",
       satellite: "satellite.png",
+      satelliteDown: "satellite-down.png",
     };
-    let planetImg=null, satImg=null;
+    let planetImg=null, planetDownImg=null, satImg=null, satDownImg=null;
 
     (async ()=>{
       try{ planetImg = await loadImage(ASSETS.planet); }catch(e){}
+      try{ planetDownImg = await loadImage(ASSETS.planetDown); }catch(e){}
       try{ satImg = await loadImage(ASSETS.satellite); }catch(e){}
+      try{ satDownImg = await loadImage(ASSETS.satelliteDown); }catch(e){}
     })();
+
+    let productionDown = false;
+    const prodDownOverlay = document.getElementById("prodDownOverlay");
+
+    function setProductionDown(down){
+      productionDown = !!down;
+      if(prodDownOverlay){
+        prodDownOverlay.classList.toggle("on", productionDown);
+      }
+    }
+
+    function toggleProductionDown(){
+      setProductionDown(!productionDown);
+    }
 
     const stars = [];
     function seedStars(n=260){
@@ -152,6 +192,107 @@
 
     const hoverSfx = document.getElementById("hoverSfx");
     const clickSfx = document.getElementById("clickSfx");
+    const bgMusic = document.getElementById("bgMusic");
+
+    const BG_VOLUME = 0.06;
+    const BG_PLAY_MS = 26000;
+    const BG_GAP_MIN_MS = 22000;
+    const BG_GAP_MAX_MS = 52000;
+
+    let bgArmed = false;
+    let bgScheduleTimer = null;
+    let bgStopTimer = null;
+
+    function scheduleBgStart(delayMs){
+      if(!bgMusic) return;
+      if(bgScheduleTimer) clearTimeout(bgScheduleTimer);
+      bgScheduleTimer = setTimeout(()=>{
+        bgScheduleTimer = null;
+        startBgSnippet();
+      }, delayMs);
+    }
+
+    function scheduleNextBg(){
+      const delay = BG_GAP_MIN_MS + Math.random()*(BG_GAP_MAX_MS - BG_GAP_MIN_MS);
+      scheduleBgStart(delay);
+    }
+
+    function startBgSnippet(){
+      if(!bgMusic) return;
+
+      try{
+        bgMusic.volume = BG_VOLUME;
+        bgMusic.currentTime = 0;
+      }catch(e){}
+
+      let p;
+      try{ p = bgMusic.play(); }catch(e){}
+
+      if(p && typeof p.catch === "function"){
+        p.catch(()=>{
+          if(bgStopTimer) clearTimeout(bgStopTimer);
+          bgStopTimer = null;
+          scheduleNextBg();
+        });
+      }
+
+      const durationMs = Number.isFinite(bgMusic.duration) ? (bgMusic.duration * 1000) : NaN;
+      const stopAfterMs =
+        Number.isFinite(durationMs) && durationMs > 0 && durationMs <= BG_PLAY_MS
+          ? (durationMs + 250)
+          : BG_PLAY_MS;
+
+      if(bgStopTimer) clearTimeout(bgStopTimer);
+      bgStopTimer = setTimeout(()=>{
+        bgStopTimer = null;
+        try{
+          bgMusic.pause();
+          bgMusic.currentTime = 0;
+        }catch(e){}
+        scheduleNextBg();
+      }, stopAfterMs);
+    }
+
+    function armBackgroundMusic(){
+      if(bgArmed) return;
+      bgArmed = true;
+      if(!bgMusic) return;
+
+      try{ bgMusic.volume = 0; }catch(e){}
+
+      const warmupDelay = 5000 + Math.random()*7000;
+      let p;
+      try{ p = bgMusic.play(); }catch(e){}
+
+      if(p && typeof p.then === "function"){
+        p.then(()=>{
+          try{
+            bgMusic.pause();
+            bgMusic.currentTime = 0;
+            bgMusic.volume = BG_VOLUME;
+          }catch(e){}
+          scheduleBgStart(warmupDelay);
+        }).catch(()=>{
+          try{ bgMusic.volume = BG_VOLUME; }catch(e){}
+          scheduleBgStart(warmupDelay);
+        });
+      } else {
+        try{ bgMusic.volume = BG_VOLUME; }catch(e){}
+        scheduleBgStart(warmupDelay);
+      }
+    }
+
+    if(bgMusic){
+      bgMusic.loop = false;
+      bgMusic.addEventListener("ended", ()=>{
+        if(bgStopTimer) clearTimeout(bgStopTimer);
+        bgStopTimer = null;
+        scheduleNextBg();
+      });
+
+      window.addEventListener("pointerdown", armBackgroundMusic, { once:true });
+      window.addEventListener("keydown", armBackgroundMusic, { once:true });
+    }
 
     function playSfx(el){
       if(!el) return;
@@ -185,11 +326,12 @@
 
     function drawPlanet(t){
       const w=innerWidth, h=innerHeight;
-      if(planetImg){
+      const img = (productionDown ? planetDownImg : planetImg) || planetImg || planetDownImg;
+      if(img){
         const targetW = w*0.58;
-        const scale = targetW / planetImg.width;
-        const targetH = planetImg.height * scale;
-        ctx.drawImage(planetImg, -w*0.08, h - targetH*0.98, targetW, targetH);
+        const scale = targetW / img.width;
+        const targetH = img.height * scale;
+        ctx.drawImage(img, -w*0.08, h - targetH*0.98, targetW, targetH);
         return;
       }
       const cx=w*0.22, cy=h*1.05, R=Math.min(w,h)*0.50;
@@ -203,13 +345,14 @@
 
     function drawSatellite(t){
       const w=innerWidth, h=innerHeight;
-      if(satImg){
+      const img = (productionDown ? satDownImg : satImg) || satImg || satDownImg;
+      if(img){
         const swayX = Math.sin(t*0.0006)*10;
         const swayY = Math.cos(t*0.0005)*6;
         const targetW = w*0.55;
-        const scale = targetW / satImg.width;
-        const targetH = satImg.height * scale;
-        ctx.drawImage(satImg, w*0.08 + swayX, h*0.30 + swayY, targetW, targetH);
+        const scale = targetW / img.width;
+        const targetH = img.height * scale;
+        ctx.drawImage(img, w*0.08 + swayX, h*0.30 + swayY, targetW, targetH);
         return;
       }
       const baseX=w*0.33, baseY=h*0.53;
@@ -243,11 +386,11 @@
 
       const rot = t*0.0007;
 
-      ctx.strokeStyle = "rgba(95,180,70,.75)";
+      ctx.strokeStyle = productionDown ? "rgba(255,70,70,.75)" : "rgba(95,180,70,.75)";
       ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.stroke();
 
-      ctx.strokeStyle = "rgba(95,180,70,.62)";
+      ctx.strokeStyle = productionDown ? "rgba(255,70,70,.62)" : "rgba(95,180,70,.62)";
       ctx.lineWidth = 1;
 
       for(let i=-4;i<=4;i++){
@@ -269,7 +412,7 @@
 
       ctx.save();
       ctx.globalAlpha = 0.75;
-      ctx.fillStyle = "rgba(95,180,70,.85)";
+      ctx.fillStyle = productionDown ? "rgba(255,70,70,.85)" : "rgba(95,180,70,.85)";
       ctx.font = `${Math.max(10, Math.floor(innerWidth/120))}px monospace`;
       const lines = ["SENSITIVE","PROCEDURE 7.4","TRANSMISSION","IN PROGRESS..."];
       const x = cx + R*0.95, y = cy - R*0.55;
@@ -322,16 +465,19 @@
 
         const isHover = (it.id === hoveredId);
 
-        ctx.fillStyle = isHover ? "rgba(95,180,70,1)" : "rgba(95,180,70,.72)";
+        ctx.fillStyle = isHover
+          ? (productionDown ? "rgba(255,70,70,1)" : "rgba(95,180,70,1)")
+          : (productionDown ? "rgba(255,70,70,.72)" : "rgba(95,180,70,.72)");
+
 
         ctx.save();
         if(isHover){
-          ctx.shadowColor = "rgba(95,180,70,.55)";
+          ctx.shadowColor = productionDown ? "rgba(255,70,70,.55)" : "rgba(95,180,70,.55)";
           ctx.shadowBlur = 12;
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 0;
         } else {
-          ctx.shadowColor = "rgba(95,180,70,.18)";
+          ctx.shadowColor = productionDown ? "rgba(255,70,70,.18)" : "rgba(95,180,70,.18)";
           ctx.shadowBlur = 6;
         }
 
@@ -347,7 +493,7 @@
 
       ctx.save();
       ctx.font = `12px "PixelUI", monospace`;
-      ctx.fillStyle = "rgba(95,180,70,.75)";
+      ctx.fillStyle = productionDown ? "rgba(255,70,70,.75)" : "rgba(95,180,70,.75)";
       ctx.shadowColor = "transparent";
       ctx.fillText("v1.05", innerWidth - 52, innerHeight - 18);
       ctx.restore();
@@ -364,8 +510,14 @@
     });
 
     window.addEventListener("click", ()=>{
+      if(productionDown && !hoveredId){
+        playSfx(clickSfx);
+        toggleProductionDown();
+        return;
+      }
       if(!hoveredId) return;
       playSfx(clickSfx);
+      toggleProductionDown();
       const it = items.find(x=>x.id===hoveredId);
       if(it && it.action) it.action();
     });
